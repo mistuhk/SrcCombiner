@@ -1,0 +1,16 @@
+Record Add Point and Move Point in the edit history
+
+The History folder came across to .NET 10 but nothing called the
+recorder, so undo had nothing to undo. Port the two hooks from the
+pre-.NET 10 copy:
+
+- AttributionModelService records inserts made through the attribute
+  form, with the object id ApplyEdits assigned.
+- MovePointOperation captures the point before it moves and commits
+  after the save, in its own catch so a history failure cannot report
+  a saved move as failed. A failed move is now reported to the officer.
+- CanopyPointPersistenceStrategy throws ApplyEdits errors instead of
+  logging them and reporting success.
+- Four EditOperationRecorder tests for the update path.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>

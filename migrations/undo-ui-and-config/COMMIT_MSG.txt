@@ -1,0 +1,23 @@
+Bind the edit history settings, and add the Undo and Redo UI
+
+The appsettings key is EditHistoryConfiguration but the property was
+EditHistory, so the binder never read it and Available was always true.
+Rename the property to match the key.
+
+Port the Undo and Redo UI from the pre-.NET 10 copy:
+
+- Undo and Redo editing tools and descriptors, after Clear Selection;
+  later tools move up two places.
+- The editing toolbar sends them to IEditHistoryService, follows
+  EditHistoryChangedMessage, hides them while the history is off, and
+  replies to ResetToolbarState, which EditHistoryService awaits before
+  every undo or redo.
+- A History card in settings with the "Enable Undo and Redo" switch,
+  hidden when the deployment withdraws the feature.
+
+The settings view model now assigns Preferences before setting
+IsHistoryEnabled; the old order threw when the stored preference was on.
+
+Tests for all of the above, and the stale descriptor tests corrected.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>

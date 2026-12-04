@@ -1,0 +1,382 @@
+diff --git a/Src/MiEditor.Core/Services/Drawing/Editing/Attributes/AttributionModelService.cs b/Src/MiEditor.Core/Services/Drawing/Editing/Attributes/AttributionModelService.cs
+index 85bb984544b423efadcdbf77e6e50d729d2614b8..46ff366fafaed231d9ebfce19b066d4727176c91 100644
+--- a/Src/MiEditor.Core/Services/Drawing/Editing/Attributes/AttributionModelService.cs
++++ b/Src/MiEditor.Core/Services/Drawing/Editing/Attributes/AttributionModelService.cs
+@@ -1,6 +1,8 @@
+ ﻿using Esri.ArcGISRuntime.Data;
+ using System.Collections.ObjectModel;
+ using System.Globalization;
++using WG.MiEditor.Core.Services.Drawing.Editing.History.Model;
++using WG.MiEditor.Core.Services.Drawing.Editing.History.Recording;
+ using WG.MiEditor.Helpers;
+ using WG.MiEditor.Logging.Abstractions;
+ using WG.MiEditor.MainApp.ViewModels.Editing.Attributes;
+@@ -21,7 +23,8 @@ public class AttributionModelService(
+     IEnumerable<IAttributionModelStrategy> strategies,
+     ICaseContext caseContext,
+     IUserContext userContext,
+-    IJsonUtilityService jsonUtilityService) : IAttributionModelService
++    IJsonUtilityService jsonUtilityService,
++    IEditOperationRecorder editRecorder) : IAttributionModelService
+ {
+     private readonly Dictionary<AttributionMode, IAttributionModelStrategy> strategies = strategies.ToDictionary(s => s.Mode, s => s);
+     private const string constPicker = "Picker";
+@@ -65,7 +68,12 @@ public class AttributionModelService(
+         AttributionMode mode,
+         bool isOffline)
+     {               
+-        FeatureTable? featureServiceTable = null; 
++        FeatureTable? featureServiceTable = null;
++
++        // Records this save so it can be undone. Only feature creation is currently tracked;
++        // support for restoring modifications across related tables will be added later.
++        // If anything fails, the scope is disposed without committing and no history is recorded.
++        using var editScope = editRecorder.Begin(OperationNameFor(mode, targetLayer));
+ 
+         try
+         {
+@@ -86,6 +94,7 @@ public class AttributionModelService(
+                 case AttributionMode.New:
+                 case AttributionMode.Import:
+                 case AttributionMode.ImportSketch:
++                    editScope.MarkInsert(targetLayer, feature);
+                     await featureServiceTable.AddFeatureAsync(feature);
+                     break;
+ 
+@@ -111,8 +120,14 @@ public class AttributionModelService(
+ 
+                     throw new InvalidOperationException(errorMessage);
+                 }
++
++                editScope.ResolveInsertedObjectIds(targetLayer, AppliedEdit.From(applyEditsResult));
+             }
+ 
++            // The edit has been committed, so the change is recorded. Reading the row back
++            // captures any service-assigned values, including the final object ID.
++            await editScope.CommitAsync();
++
+             return true;
+         }
+         catch (Exception ex)
+@@ -127,6 +142,21 @@ public class AttributionModelService(
+             return false;
+         }
+     }
++
++    /// <summary>
++    /// The user-facing name of the operation, describing the action taken rather
++    /// than the undo or redo being performed.
++    /// </summary>
++    private static string OperationNameFor(AttributionMode mode, string targetLayer) => mode switch
++    {
++        AttributionMode.New => $"Add {targetLayer}",
++        AttributionMode.Import => $"Import {targetLayer}",
++        AttributionMode.ImportSketch => $"Import sketch to {targetLayer}",
++        AttributionMode.Modify => $"Edit {targetLayer} attributes",
++        AttributionMode.ModifySketch => $"Edit sketch attributes",
++        _ => $"Edit {targetLayer}"
++    };
++
+     private static bool IsModified(AttributionMode mode) => mode == AttributionMode.Modify || mode == AttributionMode.ModifySketch;
+ 
+     private async Task SaveAttributesToFeature(
+diff --git a/Src/MiEditor.Core/Services/Drawing/Editing/MoveFeatures/Operations/MovePointOperation.cs b/Src/MiEditor.Core/Services/Drawing/Editing/MoveFeatures/Operations/MovePointOperation.cs
+index f801f4f0be5462eab8e6b91b8aaf6cf678d3bf47..8f9c73c10447a927bceed1fbf0a9db9001dc6939 100644
+--- a/Src/MiEditor.Core/Services/Drawing/Editing/MoveFeatures/Operations/MovePointOperation.cs
++++ b/Src/MiEditor.Core/Services/Drawing/Editing/MoveFeatures/Operations/MovePointOperation.cs
+@@ -7,6 +7,7 @@ using Esri.ArcGISRuntime.Symbology;
+ using Esri.ArcGISRuntime.UI;
+ using Esri.ArcGISRuntime.UI.Editing;
+ using Microsoft.Extensions.Options;
++using WG.MiEditor.Core.Services.Drawing.Editing.History.Recording;
+ using WG.MiEditor.Core.Services.Notifications;
+ using WG.MiEditor.Enums;
+ using WG.MiEditor.Logging.Abstractions;
+@@ -31,6 +32,7 @@ public class MovePointOperation : IMoveFeatureOperation
+     private readonly INotificationManager notificationManager;
+     private readonly IFeatureLayerService featureLayerService;
+     private readonly ILoggerService loggerService;
++    private readonly IEditOperationRecorder editRecorder;
+     private readonly Symbol SelectedVertexSymbol;
+     private readonly Symbol RollbackVertexSymbol;
+     private string? layerName;
+@@ -40,6 +42,11 @@ public class MovePointOperation : IMoveFeatureOperation
+     private MapViewInteractionOptions? mapViewInteractionOptions;
+     private MapPoint? originalPoint;
+     private ArcGISFeature? activeFeature;
++
++    // Held across the two halves of a move: the before state has to be captured while the point is
++    // still where it was, and the entry written only once the save has gone through. CommitAsync is
++    // the sole caller of the save, and the finally there disposes this on every exit.
++    private IEditOperationScope? editScope;
+     private Point? selectedScreenPoint;
+     const double ClickTolerancePixels = 5;
+     private const string MovePoint = "Move Point";
+@@ -50,13 +57,15 @@ public class MovePointOperation : IMoveFeatureOperation
+         INotificationManager notificationManager,
+         IFeatureLayerService featureLayerService,
+         IMoveFeatureService moveFeatureService,
+-        ILoggerService loggerService)
++        ILoggerService loggerService,
++        IEditOperationRecorder editRecorder)
+     {
+         this.messenger = messenger;
+         this.moveFeatureService = moveFeatureService;
+         this.notificationManager = notificationManager;
+         this.featureLayerService = featureLayerService;
+-        this.loggerService= loggerService;     
++        this.loggerService= loggerService;
++        this.editRecorder = editRecorder;
+ 
+         messenger.Register<MovePointOperation, ClearEditingGraphicMessage>(this, (r, m) => r.Receive(m));
+ 
+@@ -195,13 +204,40 @@ public class MovePointOperation : IMoveFeatureOperation
+ 
+             if (result)
+             {
+-                notificationManager.Show(MovePoint, "Canopy point feature moved successfully.", NotificationType.Success);                
++                notificationManager.Show(MovePoint, "Canopy point feature moved successfully.", NotificationType.Success);
+                 Clear();
++
++                // Last, and with its own catch, so that a problem writing the history cannot reach
++                // the catch below and report a move that did go through as a failure. Never null
++                // here: CommitAsync is not on IMoveFeatureOperation and its only caller opens the
++                // scope two statements earlier.
++                try
++                {
++                    await editScope!.CommitAsync();
++                }
++                catch (Exception historyEx)
++                {
++                    loggerService.Error(historyEx, "Move point feature was saved but could not be recorded in the edit history.");
++
++                    notificationManager.Show(
++                        MovePoint,
++                        "The canopy point was moved, but this move cannot be undone.",
++                        NotificationType.Warning);
++                }
+             }
+         }
+         catch (Exception ex)
+         {
+             loggerService.Error(ex, "Exception occurred while running Move point feature.");
++
++            // Told, not only logged. The service can now refuse the edit and the exception reaches
++            // here, where the officer previously saw nothing at all: no success and no failure, with
++            // the graphic cleared as though the move had worked.
++            notificationManager.Show(
++                MovePoint,
++                "The canopy point could not be moved. Please try again.",
++                NotificationType.Error);
++
+             var geometryEditor = mapView?.GeometryEditor;
+             if (geometryEditor != null)
+             {
+@@ -210,7 +246,12 @@ public class MovePointOperation : IMoveFeatureOperation
+             Clear();
+         }
+         finally
+-        {     
++        {
++            // Disposed without committing on validation failure, a cancelled case request or an
++            // exception, which records nothing.
++            editScope?.Dispose();
++            editScope = null;
++
+             activeFeature = null;
+             featureSelected = false;
+ 
+@@ -252,6 +293,16 @@ public class MovePointOperation : IMoveFeatureOperation
+ 
+                     return;
+                 }
++                // Captured before the geometry is reassigned, because this is the only moment the
++                // original position still exists: the persistence strategy is handed the feature
++                // after it has moved.
++                //
++                // This is the only await between the branch test above and the stand down inside
++                // CommitAsync, and it completes synchronously because the first tap has already
++                // loaded the feature, which is what keeps a second tap out of this branch.
++                editScope = editRecorder.Begin($"Move {layerName}");
++                await editScope.CaptureUpdateBeforeAsync(layerName!, activeFeature);
++
+                 activeFeature.Geometry = e.Location;
+ 
+                 await CommitAsync();
+diff --git a/Src/MiEditor.Core/Services/Drawing/Editing/MoveFeatures/Persistence/CanopyPointPersistenceStrategy.cs b/Src/MiEditor.Core/Services/Drawing/Editing/MoveFeatures/Persistence/CanopyPointPersistenceStrategy.cs
+index 4543a0db9c7f98ce3bb45ba8c52b17795c6cafaa..00ae15d014881bbf033d6f81e0542dc1f8a2939f 100644
+--- a/Src/MiEditor.Core/Services/Drawing/Editing/MoveFeatures/Persistence/CanopyPointPersistenceStrategy.cs
++++ b/Src/MiEditor.Core/Services/Drawing/Editing/MoveFeatures/Persistence/CanopyPointPersistenceStrategy.cs
+@@ -45,19 +45,39 @@ public class CanopyPointPersistenceStrategy(
+ 
+         if (featureLayer.FeatureTable is ServiceFeatureTable serviceFeatureTable)
+         {
+-            var editResults = await serviceFeatureTable.ApplyEditsAsync();
+-
+-            foreach (var result in editResults)
+-            {
+-                loggerService.Info($"Apply Edits Result: Completed={result.CompletedWithErrors}, Error={result.Error?.Message}");
+-            }         
++            await ApplyEditsOrThrow(serviceFeatureTable, targetLayerName);
+         }
+ 
+         await maxUseAreaService.UpdateMaxUseAreaFromFeatureAsync(feature);
+-     
++
+         return true;
+     }
+ 
++    /// <summary>
++    /// Sends the edit and raises whatever the service rejected, following
++    /// DeleteFeatureService.ApplyEditsOrThrow.
++    /// <para>
++    /// This used to log each result and return regardless, so a move the service refused still
++    /// reported success. That mattered little while nothing was watching; now the edit history records
++    /// the move, and a rejected one would leave an undo offering to put the point back somewhere it
++    /// never left.
++    /// </para>
++    /// </summary>
++    private async Task ApplyEditsOrThrow(ServiceFeatureTable serviceFeatureTable, string layerName)
++    {
++        loggerService.Info($"Attempting ApplyEdits for a move on online table '{layerName}'.");
++        var results = await serviceFeatureTable.ApplyEditsAsync();
++
++        var errors = results?.Where(r => r.CompletedWithErrors).ToList();
++        if (errors != null && errors.Count != 0)
++        {
++            var error = errors[0].Error ?? new Exception($"ApplyEdits failed for table '{layerName}'.");
++            loggerService.Error(error, $"ApplyEdits failed for a move on table '{layerName}'.");
++            throw error;
++        }
++        loggerService.Info($"ApplyEdits successful for moving a feature in '{layerName}'.");
++    }
++
+     private async Task MapAttributesAsync(Feature updateFeature)
+     {
+         ArgumentNullException.ThrowIfNull(updateFeature);
+diff --git a/Tests/MiEditor.Core.Tests/Services/Drawing/Editing/History/Recording/EditOperationRecorderTests.cs b/Tests/MiEditor.Core.Tests/Services/Drawing/Editing/History/Recording/EditOperationRecorderTests.cs
+index 3d8eab43f52fd82ee9137a1cd9d167963cb3a77f..ecb1da05bf631b09c92b94be1e8cf69240ba4366 100644
+--- a/Tests/MiEditor.Core.Tests/Services/Drawing/Editing/History/Recording/EditOperationRecorderTests.cs
++++ b/Tests/MiEditor.Core.Tests/Services/Drawing/Editing/History/Recording/EditOperationRecorderTests.cs
+@@ -1,5 +1,6 @@
+ ﻿
+ using Esri.ArcGISRuntime.Data;
++using Esri.ArcGISRuntime.Geometry;
+ using Moq;
+ using WG.MiEditor.Core.Services.Drawing.Editing.History;
+ using WG.MiEditor.Core.Services.Drawing.Editing.History.FeatureTable;
+@@ -84,6 +85,31 @@ public class EditOperationRecorderTests
+         return feature;
+     }
+ 
++    private const string Original = "{\"x\":1,\"y\":1}";
++    private const string Moved = "{\"x\":9,\"y\":9}";
++
++    /// <summary>
++    /// A feature at a given position. 517 is a stored id, so the recorder accepts it without anything
++    /// from an ApplyEdits result, which an update has none of.
++    /// </summary>
++    private Feature FeatureAt(string geometryJson)
++    {
++        var feature = FeatureWith(517);
++        feature.Geometry = Geometry.FromJson(geometryJson);
++
++        return feature;
++    }
++
++    /// <summary>
++    /// Makes the factory answer from the feature as it stands when asked, rather than from a fixed
++    /// value, which is the only way a test can tell when the before state was taken.
++    /// </summary>
++    private void SnapshotTheFeatureAsItStands() =>
++        snapshotFactory
++            .Setup(f => f.CreateAsync(It.IsAny<string>(), It.IsAny<Feature>()))
++            .ReturnsAsync((string layerName, Feature feature) =>
++                CreateSnapshot(517, geometryJson: feature.Geometry?.ToJson(), layer: layerName));
++
+     /// <summary>
+     /// A feature with no object ID. The default mock implementation returns zero.
+     /// </summary>
+@@ -320,6 +346,82 @@ public class EditOperationRecorderTests
+         Assert.Equal([11, 22], journal.PeekUndo()!.Changes.Select(c => c.Identity.ObjectId));
+     }
+ 
++    // ---------------------------------------------------------------- updates, which a move is
++
++    [Fact]
++    public async Task An_Update_Records_The_Captured_Before_State_And_The_Stored_After_State()
++    {
++        // What moving a point relies on. Nothing covered the update path: every other test here is
++        // about an insert.
++        SnapshotTheFeatureAsItStands();
++        stored = CreateSnapshot(517, geometryJson: Moved, layer: Child);
++
++        using var scope = sut.Begin("Move Canopy Point");
++        var feature = FeatureAt(Original);
++
++        await scope.CaptureUpdateBeforeAsync(Child, feature);
++        feature.Geometry = Geometry.FromJson(Moved);
++        await scope.CommitAsync();
++
++        var change = TheOnlyRecordedChange();
++
++        Assert.Equal(FeatureChangeKind.Update, change.Kind);
++        Assert.Equal(Original, change.Before!.GeometryJson);
++        Assert.Equal(Moved, change.After!.GeometryJson);
++    }
++
++    [Fact]
++    public async Task The_Before_State_Is_Fixed_When_It_Is_Captured_Not_When_It_Is_Committed()
++    {
++        // The guarantee a move depends on completely. The point moves between the capture and the
++        // commit, and the persistence code is handed the feature only after it has moved, so a before
++        // state taken at commit time would be the new position and the undo would do nothing.
++        SnapshotTheFeatureAsItStands();
++
++        using var scope = sut.Begin("Move Canopy Point");
++        var feature = FeatureAt(Original);
++
++        await scope.CaptureUpdateBeforeAsync(Child, feature);
++
++        feature.Geometry = Geometry.FromJson(Moved);
++        feature.SetAttributeValue("MODIFIEDDT", DateTime.UtcNow);
++
++        await scope.CommitAsync();
++
++        Assert.Equal(Original, TheOnlyRecordedChange().Before!.GeometryJson);
++    }
++
++    [Fact]
++    public async Task An_Update_Whose_Row_Cannot_Be_Read_Back_Is_Not_Recorded()
++    {
++        // Half an entry is worse than none: an undo would have nothing to compare against.
++        SnapshotTheFeatureAsItStands();
++        missing = true;
++
++        using var scope = sut.Begin("Move Canopy Point");
++
++        await scope.CaptureUpdateBeforeAsync(Child, FeatureAt(Original));
++        await scope.CommitAsync();
++
++        Assert.Equal(0, journal.UndoDepth);
++    }
++
++    [Fact]
++    public async Task An_Update_Reads_Back_The_Row_It_Captured()
++    {
++        SnapshotTheFeatureAsItStands();
++
++        using var scope = sut.Begin("Move Canopy Point");
++
++        await scope.CaptureUpdateBeforeAsync(Child, FeatureAt(Original));
++        await scope.CommitAsync();
++
++        var identity = Assert.Single(asked);
++
++        Assert.Equal(517, identity.ObjectId);
++        Assert.Equal(Child, identity.LayerName);
++    }
++
+     [Fact]
+     public void Each_Begin_Is_Independent()
+     {

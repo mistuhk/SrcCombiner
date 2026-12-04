@@ -1,0 +1,1219 @@
+diff --git a/Src/MiEditor.Core/Services/Drawing/Editing/History/EditHistorySwitch.cs b/Src/MiEditor.Core/Services/Drawing/Editing/History/EditHistorySwitch.cs
+index 6a7cbc89032d15cb7a3b3532ee132b8c35b81feb..1032c10f3d7a28900edabee164c2fc24a438589c 100644
+--- a/Src/MiEditor.Core/Services/Drawing/Editing/History/EditHistorySwitch.cs
++++ b/Src/MiEditor.Core/Services/Drawing/Editing/History/EditHistorySwitch.cs
+@@ -53,7 +53,7 @@ public sealed class EditHistorySwitch : IEditHistorySwitch
+         {
+             // Logged once at startup to explain why undo is unavailable.
+             loggerService.Info(
+-                "Edit history: EditHistory.Available is false, so undo and redo are withdrawn in this deployment. "
++                "Edit history: EditHistoryConfiguration.Available is false, so undo and redo are withdrawn in this deployment. "
+                 + "Nothing is recorded and the setting is not offered.");
+         }
+ 
+diff --git a/Src/MiEditor.Core/Services/Drawing/Editing/History/Journal/EditHistoryJournal.cs b/Src/MiEditor.Core/Services/Drawing/Editing/History/Journal/EditHistoryJournal.cs
+index f70f757d0f1a2fd281f37be8f4365def0df2041d..8d09cb233aa6d5eee449e24d6f27f28f8d2a31e5 100644
+--- a/Src/MiEditor.Core/Services/Drawing/Editing/History/Journal/EditHistoryJournal.cs
++++ b/Src/MiEditor.Core/Services/Drawing/Editing/History/Journal/EditHistoryJournal.cs
+@@ -25,8 +25,8 @@ public sealed class EditHistoryJournal : IEditHistoryJournal
+     private readonly long maxTotalBytes;
+ 
+     /// <summary>
+-    /// Uses <see cref="EditHistoryInfo"/> defaults so the values are defined in one place.
+-    /// Dependency injection should prefer the overload taking <see cref="EditHistoryInfo"/>;
++    /// Uses <see cref="EditHistoryConfiguration"/> defaults so the values are defined in one place.
++    /// Dependency injection should prefer the overload taking <see cref="EditHistoryConfiguration"/>;
+     /// this overload exists for environments where it is not registered.
+     /// </summary>
+     public EditHistoryJournal()
+diff --git a/Src/MiEditor.MainApp/AutoScanning.cs b/Src/MiEditor.MainApp/AutoScanning.cs
+index 952b27565658077653e1551f905f447030382c63..a51ddce6013a2bf197bfbf48c9e3f204b7592594 100644
+--- a/Src/MiEditor.MainApp/AutoScanning.cs
++++ b/Src/MiEditor.MainApp/AutoScanning.cs
+@@ -7,6 +7,8 @@ using WG.MiEditor.Configuration.AppSettings;
+ using WG.MiEditor.Core.Services;
+ using WG.MiEditor.Core.Services.Drawing.Editing;
+ using WG.MiEditor.Core.Services.Drawing.Editing.AddFeatures.Manager;
++using WG.MiEditor.Core.Services.Drawing.Editing.History;
++using WG.MiEditor.Core.Services.Drawing.Editing.History.Applying;
+ using WG.MiEditor.Core.Services.Drawing.Editing.Managers;
+ using WG.MiEditor.Core.Services.Drawing.Editing.MergeFeature.Operation;
+ using WG.MiEditor.Core.Services.Drawing.Measurement.Components;
+@@ -119,6 +121,8 @@ public static class AutoScanning
+             sp.GetRequiredService<IMapDataService>(),
+             sp.GetRequiredService<IToolActivationCoordinator>(),
+             sp.GetRequiredService<IToolDescriptorRegistry>(),
++            sp.GetRequiredService<IEditHistoryService>(),
++            sp.GetRequiredService<IEditHistorySwitch>(),
+             sp.GetRequiredService<ApplicationSettings>()));
+ 
+         services.AddSingleton(sp => new AoiToolbarControlViewModel(
+diff --git a/Src/MiEditor.MainApp/Controls/Settings/SettingsSidebarControl.xaml b/Src/MiEditor.MainApp/Controls/Settings/SettingsSidebarControl.xaml
+index 33bd5ed62433467d85efb63bdae78df53998d141..105899a97faf6bc4f97dc28e94d063824dd054e6 100644
+--- a/Src/MiEditor.MainApp/Controls/Settings/SettingsSidebarControl.xaml
++++ b/Src/MiEditor.MainApp/Controls/Settings/SettingsSidebarControl.xaml
+@@ -178,6 +178,48 @@
+                 <!-- Editing settings: shown during an edit session -->
+                 <VerticalStackLayout IsVisible="{Binding IsSnappingSettingsVisible}" Spacing="8">
+ 
++                    <!-- History Settings: also hidden when the deployment has withdrawn the feature -->
++                    <Border Style="{StaticResource SettingsCardStyle}"
++                            IsVisible="{Binding IsHistoryAvailable}"
++                            Shadow="{AppThemeBinding Light={StaticResource BorderShadowStyle}, Dark={StaticResource BorderShadowStyle}}">
++                        <VerticalStackLayout Spacing="5">
++                            <Grid ColumnDefinitions="*,Auto" Padding="0,5">
++                                <Grid.GestureRecognizers>
++                                    <TapGestureRecognizer Command="{Binding ToggleHistoryCommand}" />
++                                </Grid.GestureRecognizers>
++                                <Label Grid.Column="0" Text="History" Style="{StaticResource SettingsCardTitleStyle}" />
++                                <Label Grid.Column="1" Style="{StaticResource SettingsCardChevronStyle}">
++                                    <Label.Triggers>
++                                        <DataTrigger TargetType="Label" Binding="{Binding IsHistoryExpanded}" Value="False">
++                                            <Setter Property="Rotation" Value="-90" />
++                                        </DataTrigger>
++                                    </Label.Triggers>
++                                </Label>
++                            </Grid>
++
++                            <VerticalStackLayout IsVisible="{Binding IsHistoryExpanded}" Spacing="5">
++
++                                <HorizontalStackLayout>
++                                    <Label Text="Enable Undo and Redo"
++                                           FontSize="{StaticResource FontSizeSubHeader}"
++                                           TextColor="{AppThemeBinding Light={StaticResource OnSurfaceLight}, Dark={StaticResource OnSurfaceDark}}"
++                                           VerticalOptions="Center"
++                                           WidthRequest="180"/>
++
++                                    <Switch IsToggled="{Binding IsHistoryEnabled}"
++                                            VerticalOptions="Center"
++                                            HorizontalOptions="End" />
++
++                                </HorizontalStackLayout>
++
++                                <Label Text="Turning this off clears what has been recorded."
++                                       FontSize="12"
++                                       TextColor="{AppThemeBinding Light={StaticResource OnSurfaceMutedLight}, Dark={StaticResource OnSurfaceMutedDark}}" />
++
++                            </VerticalStackLayout>
++                        </VerticalStackLayout>
++                    </Border>
++
+                     <!-- Snapping Settings -->
+                     <Border Style="{StaticResource SettingsCardStyle}"
+                             Shadow="{AppThemeBinding Light={StaticResource BorderShadowStyle}, Dark={StaticResource BorderShadowStyle}}">
+diff --git a/Src/MiEditor.MainApp/MauiProgram.cs b/Src/MiEditor.MainApp/MauiProgram.cs
+index a782aa0f821f7bcc9ca0f5af966c71ef58acfac3..328ef2f1c21404181bf611be9393950c80577008 100644
+--- a/Src/MiEditor.MainApp/MauiProgram.cs
++++ b/Src/MiEditor.MainApp/MauiProgram.cs
+@@ -51,7 +51,7 @@ public static class MauiProgram
+         builder.Services.AddSingleton(sp => sp.GetRequiredService<ApplicationSettings>().Layers);
+         builder.Services.AddSingleton(sp => sp.GetRequiredService<ApplicationSettings>().OfflineDataSettings);
+         builder.Services.AddSingleton(sp => sp.GetRequiredService<ApplicationSettings>().Logging);
+-        builder.Services.AddSingleton(sp => sp.GetRequiredService<ApplicationSettings>().EditHistory);
++        builder.Services.AddSingleton(sp => sp.GetRequiredService<ApplicationSettings>().EditHistoryConfiguration);
+ 
+         builder.Services.AddOptions<ApplicationSettings>();
+         builder.Services.AddServicesByConvention();
+diff --git a/Src/MiEditor.MainApp/ViewModels/Settings/SettingsSidebarControlViewModel.cs b/Src/MiEditor.MainApp/ViewModels/Settings/SettingsSidebarControlViewModel.cs
+index 0d040576d3e618a825d666bef0125d68ab9678ed..939893a7eb58df19fc2b9a8c5fe983f0462bf67c 100644
+--- a/Src/MiEditor.MainApp/ViewModels/Settings/SettingsSidebarControlViewModel.cs
++++ b/Src/MiEditor.MainApp/ViewModels/Settings/SettingsSidebarControlViewModel.cs
+@@ -7,6 +7,7 @@ using System.ComponentModel;
+ using WG.MiEditor.Configuration.AppSettings;
+ using WG.MiEditor.Core.Services;
+ using WG.MiEditor.Core.Services.Drawing.Editing;
++using WG.MiEditor.Core.Services.Drawing.Editing.History;
+ using WG.MiEditor.Core.Services.Drawing.Editing.SplitFeature;
+ using WG.MiEditor.Core.Services.MapData;
+ using WG.MiEditor.Core.Services.Themes;
+@@ -55,6 +56,7 @@ public partial class SettingsSidebarControlViewModel
+         ISplitOverlapSettingsService splitOverlapSettingsService,
+         ILpisSettingsService lpisSettingsService,
+         IThemeService themeService,
++        IEditHistorySwitch historySwitch,
+         Layers layers)
+         : base(messenger)
+     {
+@@ -68,6 +70,14 @@ public partial class SettingsSidebarControlViewModel
+         this.themeService.ThemeChanged += OnThemeChanged;
+ 
+         this.Preferences = preferences;
++
++        // The deployment can withdraw the feature, in which case there is no choice to offer and the
++        // section is left out rather than shown with a switch that cannot do anything.
++        // After Preferences is assigned: setting IsHistoryEnabled to true runs OnIsHistoryEnabledChanged,
++        // which writes through Preferences.
++        IsHistoryAvailable = historySwitch.IsAvailable;
++        IsHistoryEnabled = preferences.HistoryEnabled;
++
+         this.BufferSettingsService = bufferSettingsService;
+         this.OverlapSettingsService = splitOverlapSettingsService;
+         this.LpisSettingsService = lpisSettingsService;
+@@ -99,6 +109,25 @@ public partial class SettingsSidebarControlViewModel
+     [ObservableProperty]
+     public partial bool IsThemeExpanded { get; set; } = true;
+ 
++    [ObservableProperty]
++    public partial bool IsHistoryExpanded { get; set; } = true;
++
++    /// <summary>Whether this deployment offers undo and redo at all. Hides the whole section when not.</summary>
++    [ObservableProperty]
++    public partial bool IsHistoryAvailable { get; set; }
++
++    /// <summary>The user's own choice, written straight through to the stored preference.</summary>
++    [ObservableProperty]
++    public partial bool IsHistoryEnabled { get; set; }
++
++    partial void OnIsHistoryEnabledChanged(bool value) => Preferences.HistoryEnabled = value;
++
++    [RelayCommand]
++    private void ToggleHistory()
++    {
++        IsHistoryExpanded = !IsHistoryExpanded;
++    }
++
+     partial void OnIsSnappingEnabledChanged(bool value)
+     {
+         HandleSnappingToggle(value);
+diff --git a/Src/MiEditor.MainApp/ViewModels/Toolbar/Descriptors/EditingTools/AddLineToolDescriptor.cs b/Src/MiEditor.MainApp/ViewModels/Toolbar/Descriptors/EditingTools/AddLineToolDescriptor.cs
+index 76fad21736d991d00a590909fd28300b560c717d..849f20765fbd2c4bb91948ef0f20cac9f9a113fe 100644
+--- a/Src/MiEditor.MainApp/ViewModels/Toolbar/Descriptors/EditingTools/AddLineToolDescriptor.cs
++++ b/Src/MiEditor.MainApp/ViewModels/Toolbar/Descriptors/EditingTools/AddLineToolDescriptor.cs
+@@ -9,7 +9,7 @@ public sealed class AddLineToolDescriptor : IToolDescriptor
+     public ToolbarId ToolbarId => ToolbarId.Editing;
+     public string Icon => "draw_line.png";
+     public string Tooltip => "Add Line";
+-    public int Order => 11;
++    public int Order => 13;
+     public GeometryScopes Geometries => GeometryScopes.Polyline;
+     public string? Group => "Feature";
+     public ToolActivation Activation => ToolActivation.Mode;
+diff --git a/Src/MiEditor.MainApp/ViewModels/Toolbar/Descriptors/EditingTools/AddPointToolDescriptor.cs b/Src/MiEditor.MainApp/ViewModels/Toolbar/Descriptors/EditingTools/AddPointToolDescriptor.cs
+index b7570a233addd482abef24f25453a713e0dcb1c1..bb92c1fd3839f2133fb7a4a39a6ec7bd35f8dc39 100644
+--- a/Src/MiEditor.MainApp/ViewModels/Toolbar/Descriptors/EditingTools/AddPointToolDescriptor.cs
++++ b/Src/MiEditor.MainApp/ViewModels/Toolbar/Descriptors/EditingTools/AddPointToolDescriptor.cs
+@@ -9,7 +9,7 @@ public sealed class AddPointToolDescriptor : IToolDescriptor
+     public ToolbarId ToolbarId => ToolbarId.Editing;
+     public string Icon => "add_point.png";
+     public string Tooltip => "Add Point";
+-    public int Order => 8;
++    public int Order => 10;
+     public GeometryScopes Geometries => GeometryScopes.Point;
+     public string? Group => "Feature";
+     public ToolActivation Activation => ToolActivation.Mode;
+diff --git a/Src/MiEditor.MainApp/ViewModels/Toolbar/Descriptors/EditingTools/AddPolygonToolDescriptor.cs b/Src/MiEditor.MainApp/ViewModels/Toolbar/Descriptors/EditingTools/AddPolygonToolDescriptor.cs
+index 722ece9aeb324c21bfe61079e46e12fdf3c8a4e7..09519b8029cfd2f9b8b284c07a9f13c9060c517f 100644
+--- a/Src/MiEditor.MainApp/ViewModels/Toolbar/Descriptors/EditingTools/AddPolygonToolDescriptor.cs
++++ b/Src/MiEditor.MainApp/ViewModels/Toolbar/Descriptors/EditingTools/AddPolygonToolDescriptor.cs
+@@ -9,7 +9,7 @@ public sealed class AddPolygonToolDescriptor : IToolDescriptor
+     public ToolbarId ToolbarId => ToolbarId.Editing;
+     public string Icon => "draw_polygon.png";
+     public string Tooltip => "Add Polygon";
+-    public int Order => 10;
++    public int Order => 12;
+     public GeometryScopes Geometries => GeometryScopes.Polygon;
+     public string? Group => "Feature";
+     public ToolActivation Activation => ToolActivation.Mode;
+diff --git a/Src/MiEditor.MainApp/ViewModels/Toolbar/Descriptors/EditingTools/AddSketchLineToolDescriptor.cs b/Src/MiEditor.MainApp/ViewModels/Toolbar/Descriptors/EditingTools/AddSketchLineToolDescriptor.cs
+index 185f531125ddbdc5d823291ae24ba11139d596f2..d6dae7945f9991dd62a5dfeb79919c83d05d968c 100644
+--- a/Src/MiEditor.MainApp/ViewModels/Toolbar/Descriptors/EditingTools/AddSketchLineToolDescriptor.cs
++++ b/Src/MiEditor.MainApp/ViewModels/Toolbar/Descriptors/EditingTools/AddSketchLineToolDescriptor.cs
+@@ -9,7 +9,7 @@ public sealed class AddSketchLineToolDescriptor : IToolDescriptor
+     public ToolbarId ToolbarId => ToolbarId.Editing;
+     public string Icon => "draw_sketch_line.png";
+     public string Tooltip => "Add Sketch Line";
+-    public int Order => 3;
++    public int Order => 5;
+     public GeometryScopes Geometries => GeometryScopes.Polyline | GeometryScopes.Polygon;
+     public string? Group => "Sketch";
+     public ToolActivation Activation => ToolActivation.Mode;
+diff --git a/Src/MiEditor.MainApp/ViewModels/Toolbar/Descriptors/EditingTools/AddSketchPointToolDescriptor.cs b/Src/MiEditor.MainApp/ViewModels/Toolbar/Descriptors/EditingTools/AddSketchPointToolDescriptor.cs
+index 657149b78cddc7a42db69cde89dc6a028d11cf06..8749409b166e0cd78ca2d955f287aed71c756f06 100644
+--- a/Src/MiEditor.MainApp/ViewModels/Toolbar/Descriptors/EditingTools/AddSketchPointToolDescriptor.cs
++++ b/Src/MiEditor.MainApp/ViewModels/Toolbar/Descriptors/EditingTools/AddSketchPointToolDescriptor.cs
+@@ -9,7 +9,7 @@ public sealed class AddSketchPointToolDescriptor : IToolDescriptor
+     public ToolbarId ToolbarId => ToolbarId.Editing;
+     public string Icon => "add_sketch_point.png";
+     public string Tooltip => "Add Sketch Point";
+-    public int Order => 2;
++    public int Order => 4;
+     public GeometryScopes Geometries => GeometryScopes.All;
+     public string? Group => "Sketch";
+     public ToolActivation Activation => ToolActivation.Mode;
+diff --git a/Src/MiEditor.MainApp/ViewModels/Toolbar/Descriptors/EditingTools/AddSketchPolygonToolDescriptor.cs b/Src/MiEditor.MainApp/ViewModels/Toolbar/Descriptors/EditingTools/AddSketchPolygonToolDescriptor.cs
+index 571ced8bfdf0415c15993dbe17ae3151ea927489..b8f782757c224324ced6b42358c92533045ebdff 100644
+--- a/Src/MiEditor.MainApp/ViewModels/Toolbar/Descriptors/EditingTools/AddSketchPolygonToolDescriptor.cs
++++ b/Src/MiEditor.MainApp/ViewModels/Toolbar/Descriptors/EditingTools/AddSketchPolygonToolDescriptor.cs
+@@ -9,7 +9,7 @@ public sealed class AddSketchPolygonToolDescriptor : IToolDescriptor
+     public ToolbarId ToolbarId => ToolbarId.Editing;
+     public string Icon => "add_sketch_poly.png";
+     public string Tooltip => "Add Sketch Poly";
+-    public int Order => 4;
++    public int Order => 6;
+     public GeometryScopes Geometries => GeometryScopes.Polygon;
+     public string? Group => "Sketch";
+     public ToolActivation Activation => ToolActivation.Mode;
+diff --git a/Src/MiEditor.MainApp/ViewModels/Toolbar/Descriptors/EditingTools/AddTechnicalAssessmentToolDescriptor.cs b/Src/MiEditor.MainApp/ViewModels/Toolbar/Descriptors/EditingTools/AddTechnicalAssessmentToolDescriptor.cs
+index 4f3bb21280675cdbd9a2f3ad29776312ca96158c..296a077b1c54083149022969c70b59f8cf502210 100644
+--- a/Src/MiEditor.MainApp/ViewModels/Toolbar/Descriptors/EditingTools/AddTechnicalAssessmentToolDescriptor.cs
++++ b/Src/MiEditor.MainApp/ViewModels/Toolbar/Descriptors/EditingTools/AddTechnicalAssessmentToolDescriptor.cs
+@@ -9,7 +9,7 @@ public sealed class AddTechnicalAssessmentToolDescriptor : IToolDescriptor
+     public ToolbarId ToolbarId => ToolbarId.Editing;
+     public string Icon => "technical_assessment_feature.png";
+     public string Tooltip => "Create TA point";
+-    public int Order => 23;
++    public int Order => 25;
+     public GeometryScopes Geometries => GeometryScopes.Polygon;
+     public string? Group => "Feature";
+     public ToolActivation Activation => ToolActivation.Mode;
+diff --git a/Src/MiEditor.MainApp/ViewModels/Toolbar/Descriptors/EditingTools/AddVertexToolDescriptor.cs b/Src/MiEditor.MainApp/ViewModels/Toolbar/Descriptors/EditingTools/AddVertexToolDescriptor.cs
+index 84eb20c25e8c54f12171ee7ae82653804450f2de..fe9912621b9722f8c1762e0bb8265c94306ac93c 100644
+--- a/Src/MiEditor.MainApp/ViewModels/Toolbar/Descriptors/EditingTools/AddVertexToolDescriptor.cs
++++ b/Src/MiEditor.MainApp/ViewModels/Toolbar/Descriptors/EditingTools/AddVertexToolDescriptor.cs
+@@ -9,7 +9,7 @@ public sealed class AddVertexToolDescriptor : IToolDescriptor
+     public ToolbarId ToolbarId => ToolbarId.Editing;
+     public string Icon => "add_vertices.png";
+     public string Tooltip => "Add Vertex";
+-    public int Order => 21;
++    public int Order => 23;
+     public GeometryScopes Geometries => GeometryScopes.Polygon;
+     public string? Group => "Feature";
+     public ToolActivation Activation => ToolActivation.Mode;
+diff --git a/Src/MiEditor.MainApp/ViewModels/Toolbar/Descriptors/EditingTools/BufferToolDescriptor.cs b/Src/MiEditor.MainApp/ViewModels/Toolbar/Descriptors/EditingTools/BufferToolDescriptor.cs
+index 008b4e50c36d3dd64e2308e46aeb84aeb2b7aae6..99328387a9190bc84fb5177dd956cb7c8caab7f6 100644
+--- a/Src/MiEditor.MainApp/ViewModels/Toolbar/Descriptors/EditingTools/BufferToolDescriptor.cs
++++ b/Src/MiEditor.MainApp/ViewModels/Toolbar/Descriptors/EditingTools/BufferToolDescriptor.cs
+@@ -9,7 +9,7 @@ public sealed class BufferToolDescriptor : IToolDescriptor
+     public ToolbarId ToolbarId => ToolbarId.Editing;
+     public string Icon => "buffer.png";
+     public string Tooltip => "Buffer";
+-    public int Order => 24;
++    public int Order => 26;
+     public GeometryScopes Geometries => GeometryScopes.Polygon;
+     public string? Group => "Feature";
+     public ToolActivation Activation => ToolActivation.Mode;
+diff --git a/Src/MiEditor.MainApp/ViewModels/Toolbar/Descriptors/EditingTools/DeleteFeatureToolDescriptor.cs b/Src/MiEditor.MainApp/ViewModels/Toolbar/Descriptors/EditingTools/DeleteFeatureToolDescriptor.cs
+index 7de61b0fbf1dc8fae8b5ff2cc2bb36361c8d529c..56dbdbaa1cc4bd0cbdbe2904d4ee76d4d5a4e21a 100644
+--- a/Src/MiEditor.MainApp/ViewModels/Toolbar/Descriptors/EditingTools/DeleteFeatureToolDescriptor.cs
++++ b/Src/MiEditor.MainApp/ViewModels/Toolbar/Descriptors/EditingTools/DeleteFeatureToolDescriptor.cs
+@@ -9,7 +9,7 @@ public sealed class DeleteFeatureToolDescriptor : IToolDescriptor
+     public ToolbarId ToolbarId => ToolbarId.Editing;
+     public string Icon => "delete_feature.png";
+     public string Tooltip => "Delete Selected Feature";
+-    public int Order => 13;
++    public int Order => 15;
+     public GeometryScopes Geometries => GeometryScopes.All;
+     public string? Group => "Feature";
+     public ToolActivation Activation => ToolActivation.Action;
+diff --git a/Src/MiEditor.MainApp/ViewModels/Toolbar/Descriptors/EditingTools/DeleteSketchToolDescriptor.cs b/Src/MiEditor.MainApp/ViewModels/Toolbar/Descriptors/EditingTools/DeleteSketchToolDescriptor.cs
+index 5f793cb7e71bbbb0f81d2a1c8cf797c49eb3d1df..ec96854aa15f99c7cf046ed24c0aa192db9e92f4 100644
+--- a/Src/MiEditor.MainApp/ViewModels/Toolbar/Descriptors/EditingTools/DeleteSketchToolDescriptor.cs
++++ b/Src/MiEditor.MainApp/ViewModels/Toolbar/Descriptors/EditingTools/DeleteSketchToolDescriptor.cs
+@@ -9,7 +9,7 @@ public sealed class DeleteSketchToolDescriptor : IToolDescriptor
+     public ToolbarId ToolbarId => ToolbarId.Editing;
+     public string Icon => "delete_sketch.png";
+     public string Tooltip => "Delete Sketches";
+-    public int Order => 6;
++    public int Order => 8;
+     public GeometryScopes Geometries => GeometryScopes.All;
+     public string? Group => "Sketch";
+     public ToolActivation Activation => ToolActivation.Mode;
+diff --git a/Src/MiEditor.MainApp/ViewModels/Toolbar/Descriptors/EditingTools/DeleteVertexToolDescriptor.cs b/Src/MiEditor.MainApp/ViewModels/Toolbar/Descriptors/EditingTools/DeleteVertexToolDescriptor.cs
+index 0868e932740f3a3d8b709be88d3209b1360210ee..d7a82f2bea8a535b10e7dd6c08730285618e4f2c 100644
+--- a/Src/MiEditor.MainApp/ViewModels/Toolbar/Descriptors/EditingTools/DeleteVertexToolDescriptor.cs
++++ b/Src/MiEditor.MainApp/ViewModels/Toolbar/Descriptors/EditingTools/DeleteVertexToolDescriptor.cs
+@@ -9,7 +9,7 @@ public sealed class DeleteVertexToolDescriptor : IToolDescriptor
+     public ToolbarId ToolbarId => ToolbarId.Editing;
+     public string Icon => "delete_vertex.png";
+     public string Tooltip => "Delete Vertex";
+-    public int Order => 20;
++    public int Order => 22;
+     public GeometryScopes Geometries => GeometryScopes.Polygon;
+     public string? Group => "Feature";
+     public ToolActivation Activation => ToolActivation.Mode;
+diff --git a/Src/MiEditor.MainApp/ViewModels/Toolbar/Descriptors/EditingTools/DisplayVertexToolDescriptor.cs b/Src/MiEditor.MainApp/ViewModels/Toolbar/Descriptors/EditingTools/DisplayVertexToolDescriptor.cs
+index eb71162542c09a96d25e1a0ccc4f9de90c05e30e..6601881d1271c85765a7f4ba942bf66385e056d9 100644
+--- a/Src/MiEditor.MainApp/ViewModels/Toolbar/Descriptors/EditingTools/DisplayVertexToolDescriptor.cs
++++ b/Src/MiEditor.MainApp/ViewModels/Toolbar/Descriptors/EditingTools/DisplayVertexToolDescriptor.cs
+@@ -9,7 +9,7 @@ public sealed class DisplayVertexToolDescriptor : IToolDescriptor
+     public ToolbarId ToolbarId => ToolbarId.Editing;
+     public string Icon => "display_nodes.png";
+     public string Tooltip => "Display Node";
+-    public int Order => 19;
++    public int Order => 21;
+     public GeometryScopes Geometries => GeometryScopes.Polygon;
+     public string? Group => "Feature";
+     public ToolActivation Activation => ToolActivation.Mode;
+diff --git a/Src/MiEditor.MainApp/ViewModels/Toolbar/Descriptors/EditingTools/DrawLineSplitterToolDescriptor.cs b/Src/MiEditor.MainApp/ViewModels/Toolbar/Descriptors/EditingTools/DrawLineSplitterToolDescriptor.cs
+index 1286e445c803b909a7461f841da09ef6de193288..28b905ab68a4570d3cf63229fa4ac08cf09077a0 100644
+--- a/Src/MiEditor.MainApp/ViewModels/Toolbar/Descriptors/EditingTools/DrawLineSplitterToolDescriptor.cs
++++ b/Src/MiEditor.MainApp/ViewModels/Toolbar/Descriptors/EditingTools/DrawLineSplitterToolDescriptor.cs
+@@ -9,7 +9,7 @@ public sealed class DrawLineSplitterToolDescriptor : IToolDescriptor
+     public ToolbarId ToolbarId => ToolbarId.Editing;
+     public string Icon => "draw_line_split.png";
+     public string Tooltip => "Draw Line Split";
+-    public int Order => 15;
++    public int Order => 17;
+     public GeometryScopes Geometries => GeometryScopes.Polygon;
+     public string? Group => "Feature";
+     public ToolActivation Activation => ToolActivation.Mode;
+diff --git a/Src/MiEditor.MainApp/ViewModels/Toolbar/Descriptors/EditingTools/ImportFeatureToEditableLayerToolDescriptor.cs b/Src/MiEditor.MainApp/ViewModels/Toolbar/Descriptors/EditingTools/ImportFeatureToEditableLayerToolDescriptor.cs
+index 038cdc28930af6f31cb0a9b6c7f8772edd9473b6..c3327ae05183907f6366b37ac6b08cc4b0235c7a 100644
+--- a/Src/MiEditor.MainApp/ViewModels/Toolbar/Descriptors/EditingTools/ImportFeatureToEditableLayerToolDescriptor.cs
++++ b/Src/MiEditor.MainApp/ViewModels/Toolbar/Descriptors/EditingTools/ImportFeatureToEditableLayerToolDescriptor.cs
+@@ -9,7 +9,7 @@ public sealed class ImportFeatureToEditableLayerToolDescriptor : IToolDescriptor
+     public ToolbarId ToolbarId => ToolbarId.Editing;
+     public string Icon => "import_as_feature.png";
+     public string Tooltip => "Import Feature to Editable Layer";
+-    public int Order => 17;
++    public int Order => 19;
+     public GeometryScopes Geometries => GeometryScopes.All;
+     public string? Group => "Feature";
+     public ToolActivation Activation => ToolActivation.Mode;
+diff --git a/Src/MiEditor.MainApp/ViewModels/Toolbar/Descriptors/EditingTools/ImportFeatureToSketchLayerToolDescriptor.cs b/Src/MiEditor.MainApp/ViewModels/Toolbar/Descriptors/EditingTools/ImportFeatureToSketchLayerToolDescriptor.cs
+index e6db523c1fb0aa7d834a3fd356b1215e27248c71..ee85ba268e9d94da6829a2628b8664c0e4693933 100644
+--- a/Src/MiEditor.MainApp/ViewModels/Toolbar/Descriptors/EditingTools/ImportFeatureToSketchLayerToolDescriptor.cs
++++ b/Src/MiEditor.MainApp/ViewModels/Toolbar/Descriptors/EditingTools/ImportFeatureToSketchLayerToolDescriptor.cs
+@@ -9,7 +9,7 @@ public sealed class ImportFeatureToSketchLayerToolDescriptor : IToolDescriptor
+     public ToolbarId ToolbarId => ToolbarId.Editing;
+     public string Icon => "import_feature_as_sketch.png";
+     public string Tooltip => "Import Feature to Sketch Layer";
+-    public int Order => 7;
++    public int Order => 9;
+     public GeometryScopes Geometries => GeometryScopes.All;
+     public string? Group => "Sketch";
+     public ToolActivation Activation => ToolActivation.Mode;
+diff --git a/Src/MiEditor.MainApp/ViewModels/Toolbar/Descriptors/EditingTools/ImportLineSplitterToolDescriptor.cs b/Src/MiEditor.MainApp/ViewModels/Toolbar/Descriptors/EditingTools/ImportLineSplitterToolDescriptor.cs
+index e18129603ec1ccbd021b5dcf13944dd72d3dcd09..79cf3e44e74e651857f2a8c2be37fec566658fee 100644
+--- a/Src/MiEditor.MainApp/ViewModels/Toolbar/Descriptors/EditingTools/ImportLineSplitterToolDescriptor.cs
++++ b/Src/MiEditor.MainApp/ViewModels/Toolbar/Descriptors/EditingTools/ImportLineSplitterToolDescriptor.cs
+@@ -9,7 +9,7 @@ public sealed class ImportLineSplitterToolDescriptor : IToolDescriptor
+     public ToolbarId ToolbarId => ToolbarId.Editing;
+     public string Icon => "import_line_split.png";
+     public string Tooltip => "Split By Feature";
+-    public int Order => 16;
++    public int Order => 18;
+     public GeometryScopes Geometries => GeometryScopes.Polygon;
+     public string? Group => "Feature";
+     public ToolActivation Activation => ToolActivation.Mode;
+diff --git a/Src/MiEditor.MainApp/ViewModels/Toolbar/Descriptors/EditingTools/ImportSketchToEditableLayerToolDescriptor.cs b/Src/MiEditor.MainApp/ViewModels/Toolbar/Descriptors/EditingTools/ImportSketchToEditableLayerToolDescriptor.cs
+index f5436e61ba1b5038820b89a583a8682f1e1463e8..fffb14875b6e4ba16f0871f7e8e2e15b5ffb38d8 100644
+--- a/Src/MiEditor.MainApp/ViewModels/Toolbar/Descriptors/EditingTools/ImportSketchToEditableLayerToolDescriptor.cs
++++ b/Src/MiEditor.MainApp/ViewModels/Toolbar/Descriptors/EditingTools/ImportSketchToEditableLayerToolDescriptor.cs
+@@ -9,7 +9,7 @@ public sealed class ImportSketchToEditableLayerToolDescriptor : IToolDescriptor
+     public ToolbarId ToolbarId => ToolbarId.Editing;
+     public string Icon => "import_sketch_as_feature.png";
+     public string Tooltip => "Import Sketch to Editable Layer";
+-    public int Order => 18;
++    public int Order => 20;
+     public GeometryScopes Geometries => GeometryScopes.All;
+     public string? Group => "Feature";
+     public ToolActivation Activation => ToolActivation.Mode;
+diff --git a/Src/MiEditor.MainApp/ViewModels/Toolbar/Descriptors/EditingTools/MergePolygonToolDescriptor.cs b/Src/MiEditor.MainApp/ViewModels/Toolbar/Descriptors/EditingTools/MergePolygonToolDescriptor.cs
+index 96f705f63fdff17a6640eef2df1d70197b05db72..e5a95bfeefcec9856cce24fade57b57597f484c8 100644
+--- a/Src/MiEditor.MainApp/ViewModels/Toolbar/Descriptors/EditingTools/MergePolygonToolDescriptor.cs
++++ b/Src/MiEditor.MainApp/ViewModels/Toolbar/Descriptors/EditingTools/MergePolygonToolDescriptor.cs
+@@ -9,7 +9,7 @@ public sealed class MergePolygonToolDescriptor : IToolDescriptor
+     public ToolbarId ToolbarId => ToolbarId.Editing;
+     public string Icon => "merge_poly.png";
+     public string Tooltip => "Merge Polygon";
+-    public int Order => 14;
++    public int Order => 16;
+     public GeometryScopes Geometries => GeometryScopes.Polygon;
+     public string? Group => "Feature";
+     public ToolActivation Activation => ToolActivation.Mode;
+diff --git a/Src/MiEditor.MainApp/ViewModels/Toolbar/Descriptors/EditingTools/ModifyAttributeToolDescriptor.cs b/Src/MiEditor.MainApp/ViewModels/Toolbar/Descriptors/EditingTools/ModifyAttributeToolDescriptor.cs
+index 116f41e9d835c7cc6da379ab18dbfe8ea470bf57..fd07356c017b6cc6946a0b686a16bf34f22bd862 100644
+--- a/Src/MiEditor.MainApp/ViewModels/Toolbar/Descriptors/EditingTools/ModifyAttributeToolDescriptor.cs
++++ b/Src/MiEditor.MainApp/ViewModels/Toolbar/Descriptors/EditingTools/ModifyAttributeToolDescriptor.cs
+@@ -9,7 +9,7 @@ public sealed class ModifyAttributeToolDescriptor : IToolDescriptor
+     public ToolbarId ToolbarId => ToolbarId.Editing;
+     public string Icon => "edit_attributes.png";
+     public string Tooltip => "Modify Attributes";
+-    public int Order => 12;
++    public int Order => 14;
+     public GeometryScopes Geometries => GeometryScopes.All;
+     public string? Group => "Feature";
+     public ToolActivation Activation => ToolActivation.Mode;
+diff --git a/Src/MiEditor.MainApp/ViewModels/Toolbar/Descriptors/EditingTools/ModifySketchAttributeToolDescriptor.cs b/Src/MiEditor.MainApp/ViewModels/Toolbar/Descriptors/EditingTools/ModifySketchAttributeToolDescriptor.cs
+index 417c952ba4ef20880cb501d9f76169665afc970c..610732a82453fb0accc85bb9d0bcd0b8dfe87b94 100644
+--- a/Src/MiEditor.MainApp/ViewModels/Toolbar/Descriptors/EditingTools/ModifySketchAttributeToolDescriptor.cs
++++ b/Src/MiEditor.MainApp/ViewModels/Toolbar/Descriptors/EditingTools/ModifySketchAttributeToolDescriptor.cs
+@@ -9,7 +9,7 @@ public sealed class ModifySketchAttributeToolDescriptor : IToolDescriptor
+     public ToolbarId ToolbarId => ToolbarId.Editing;
+     public string Icon => "edit_sketch_attributes.png";
+     public string Tooltip => "Modify Sketch Attributes";
+-    public int Order => 5;
++    public int Order => 7;
+     public GeometryScopes Geometries => GeometryScopes.All;
+     public string? Group => "Sketch";
+     public ToolActivation Activation => ToolActivation.Mode;
+diff --git a/Src/MiEditor.MainApp/ViewModels/Toolbar/Descriptors/EditingTools/MovePointToolDescriptor.cs b/Src/MiEditor.MainApp/ViewModels/Toolbar/Descriptors/EditingTools/MovePointToolDescriptor.cs
+index 8bb6eede02124630c5a610a7121aff81ddfcd371..96fee9fac4bce6e3caab810c0989e5f7e0fa197c 100644
+--- a/Src/MiEditor.MainApp/ViewModels/Toolbar/Descriptors/EditingTools/MovePointToolDescriptor.cs
++++ b/Src/MiEditor.MainApp/ViewModels/Toolbar/Descriptors/EditingTools/MovePointToolDescriptor.cs
+@@ -9,7 +9,7 @@ public sealed class MovePointToolDescriptor : IToolDescriptor
+     public ToolbarId ToolbarId => ToolbarId.Editing;
+     public string Icon => "move_vertex.png";
+     public string Tooltip => "Move Point";
+-    public int Order => 9;
++    public int Order => 11;
+     public GeometryScopes Geometries => GeometryScopes.Point;
+     public string? Group => "Feature";
+     public ToolActivation Activation => ToolActivation.Mode;
+diff --git a/Src/MiEditor.MainApp/ViewModels/Toolbar/Descriptors/EditingTools/MoveVertexToolDescriptor.cs b/Src/MiEditor.MainApp/ViewModels/Toolbar/Descriptors/EditingTools/MoveVertexToolDescriptor.cs
+index 47b8c090cc6ce91e4341cf49c5e6b987b1a59171..0c1619e4ee72da5605ed60f79b0ae6bcf7bbc7c5 100644
+--- a/Src/MiEditor.MainApp/ViewModels/Toolbar/Descriptors/EditingTools/MoveVertexToolDescriptor.cs
++++ b/Src/MiEditor.MainApp/ViewModels/Toolbar/Descriptors/EditingTools/MoveVertexToolDescriptor.cs
+@@ -9,7 +9,7 @@ public sealed class MoveVertexToolDescriptor : IToolDescriptor
+     public ToolbarId ToolbarId => ToolbarId.Editing;
+     public string Icon => "move_vertex.png";
+     public string Tooltip => "Move Vertex";
+-    public int Order => 22;
++    public int Order => 24;
+     public GeometryScopes Geometries => GeometryScopes.Polygon;
+     public string? Group => "Feature";
+     public ToolActivation Activation => ToolActivation.Mode;
+diff --git a/Src/MiEditor.MainApp/ViewModels/Toolbar/Descriptors/EditingTools/RedoToolDescriptor.cs b/Src/MiEditor.MainApp/ViewModels/Toolbar/Descriptors/EditingTools/RedoToolDescriptor.cs
+new file mode 100644
+index 0000000000000000000000000000000000000000..9a8c0ba993ece42511277066fb221fc3d382504d
+--- /dev/null
++++ b/Src/MiEditor.MainApp/ViewModels/Toolbar/Descriptors/EditingTools/RedoToolDescriptor.cs
+@@ -0,0 +1,17 @@
++﻿using WG.MiEditor.Shared.AutoScanning;
++using WG.MiEditor.Shared.Models.Toolbar;
++
++namespace WG.MiEditor.MainApp.ViewModels.Toolbar.Descriptors.EditingTools;
++
++[RegisterService(ServiceLifetime.Singleton, As = new[] { typeof(IToolDescriptor) })]
++public sealed class RedoToolDescriptor : IToolDescriptor
++{
++    public ToolbarId ToolbarId => ToolbarId.Editing;
++    public string Icon => "next_extent.png";
++    public string Tooltip => "Redo";
++    public int Order => 3;
++    public GeometryScopes Geometries => GeometryScopes.All;
++    public string? Group => null;
++    public ToolActivation Activation => ToolActivation.Action;
++    public ITool Tool => EditingTool.Redo;
++}
+diff --git a/Src/MiEditor.MainApp/ViewModels/Toolbar/Descriptors/EditingTools/UndoToolDescriptor.cs b/Src/MiEditor.MainApp/ViewModels/Toolbar/Descriptors/EditingTools/UndoToolDescriptor.cs
+new file mode 100644
+index 0000000000000000000000000000000000000000..638f30e71611e41e3d53ee39a071a32338a61e32
+--- /dev/null
++++ b/Src/MiEditor.MainApp/ViewModels/Toolbar/Descriptors/EditingTools/UndoToolDescriptor.cs
+@@ -0,0 +1,17 @@
++﻿using WG.MiEditor.Shared.AutoScanning;
++using WG.MiEditor.Shared.Models.Toolbar;
++
++namespace WG.MiEditor.MainApp.ViewModels.Toolbar.Descriptors.EditingTools;
++
++[RegisterService(ServiceLifetime.Singleton, As = new[] { typeof(IToolDescriptor) })]
++public sealed class UndoToolDescriptor : IToolDescriptor
++{
++    public ToolbarId ToolbarId => ToolbarId.Editing;
++    public string Icon => "previous_extent.png";
++    public string Tooltip => "Undo";
++    public int Order => 2;
++    public GeometryScopes Geometries => GeometryScopes.All;
++    public string? Group => null;
++    public ToolActivation Activation => ToolActivation.Action;
++    public ITool Tool => EditingTool.Undo;
++}
+diff --git a/Src/MiEditor.MainApp/ViewModels/Toolbar/EditingLayerToolbarViewModel.cs b/Src/MiEditor.MainApp/ViewModels/Toolbar/EditingLayerToolbarViewModel.cs
+index a993e5fe184531977117ae9f73676f8e4bea4808..8d20aea84f3c4d1b56f9c79714b97e10d3986e6d 100644
+--- a/Src/MiEditor.MainApp/ViewModels/Toolbar/EditingLayerToolbarViewModel.cs
++++ b/Src/MiEditor.MainApp/ViewModels/Toolbar/EditingLayerToolbarViewModel.cs
+@@ -4,6 +4,8 @@ using Esri.ArcGISRuntime.Geometry;
+ using WG.MiEditor.Configuration.AppSettings;
+ using WG.MiEditor.Core.Services;
+ using WG.MiEditor.Core.Services.Drawing.Editing;
++using WG.MiEditor.Core.Services.Drawing.Editing.History;
++using WG.MiEditor.Core.Services.Drawing.Editing.History.Applying;
+ using WG.MiEditor.Core.Services.Drawing.Editing.Managers;
+ using WG.MiEditor.Core.Services.Drawing.Editing.MergeFeature.Operation;
+ using WG.MiEditor.Core.Services.FeatureGuide;
+@@ -18,6 +20,7 @@ using WG.MiEditor.Shared.Messages.Map;
+ using WG.MiEditor.Shared.Messages.Measurement;
+ using WG.MiEditor.Shared.Messages.Settings;
+ using WG.MiEditor.Shared.Messages.ShortCuts;
++using WG.MiEditor.Shared.Messages.Toolbar;
+ using WG.MiEditor.Shared.Models.Toolbar;
+ 
+ namespace WG.MiEditor.MainApp.ViewModels.Toolbar;
+@@ -30,8 +33,15 @@ public partial class EditingLayerToolbarViewModel : ObservableRecipient,
+     IRecipient<SelectedCaseStartEditingMessage>,
+     IRecipient<SelectedCaseStopEditingMessage>,
+     IRecipient<ShortCutsToolActivateMessage>,
+-    IRecipient<SelectedEditableLayerMessage>
++    IRecipient<SelectedEditableLayerMessage>,
++    IRecipient<EditHistoryChangedMessage>,
++    IRecipient<ResetToolbarState>
+ {
++    private readonly IEditHistorySwitch historySwitch;
++
++    // The tools the current layer's geometry allows. Empty until a layer is rendered, at which point the
++    // whole toolbar is still hidden, so nothing is shown that should not be.
++    private HashSet<EditingTool> toolsInScope = [];
+     private readonly IEditingOperationsManager editingOperationsManager;
+     private readonly IFeatureLayerService featureLayerService;
+     private readonly IMergeFeatureService mergeFeatureService;
+@@ -39,6 +49,7 @@ public partial class EditingLayerToolbarViewModel : ObservableRecipient,
+ 
+     private readonly IFeatureGuideService featureGuideService;
+     private readonly IToolDescriptorRegistry registry;
++    private readonly IEditHistoryService editHistory;
+ 
+     private readonly ApplicationSettings applicationSettings;
+     private readonly ToolActivationController<EditingTool> controller;
+@@ -60,6 +71,8 @@ public partial class EditingLayerToolbarViewModel : ObservableRecipient,
+         IMapDataService mapDataService,
+         IToolActivationCoordinator coordinator,
+         IToolDescriptorRegistry registry,
++        IEditHistoryService editHistory,
++        IEditHistorySwitch historySwitch,
+         ApplicationSettings applicationSettings)
+         : base(messenger)
+     {
+@@ -70,11 +83,18 @@ public partial class EditingLayerToolbarViewModel : ObservableRecipient,
+ 
+         this.featureGuideService = featureGuideService;
+         this.registry = registry;
++        this.editHistory = editHistory;
+         this.applicationSettings = applicationSettings;
+ 
++        this.historySwitch = historySwitch;
++
+         controller = new ToolActivationController<EditingTool>(coordinator, OnActivate, OnDeactivate);
+         BuildTools(registry);
+ 
++        // The setting can be turned off mid session, so the buttons follow it rather than being
++        // decided once at startup.
++        historySwitch.Changed += (_, _) => ApplyToolVisibility();
++
+         IsVisible = false;
+         IsActive = true;
+     }
+@@ -85,10 +105,19 @@ public partial class EditingLayerToolbarViewModel : ObservableRecipient,
+     {
+         foreach (var descriptor in registry.GetTools(ToolbarId.Editing))
+         {
++            var tool = (EditingTool)descriptor.Tool;
++            var isHistoryTool = tool == EditingTool.Undo || tool == EditingTool.Redo;
++            var startsEnabled = !isHistoryTool;
++
+             controller.Tools.Add(new IconButtonControlViewModel<EditingTool>(
+                 (EditingTool)descriptor.Tool,
+                 descriptor.Icon,
+                 controller.HandleSelected,
++                isEnabled: startsEnabled,
++                // ApplyToolVisibility decides this from here on. Set correctly at construction because
++                // RenderToolbar makes the toolbar visible before awaiting the layer's geometry, so a
++                // withdrawn undo button would otherwise show for the length of that call.
++                isVisible: !isHistoryTool || historySwitch.IsEnabled,
+                 activation: descriptor.Activation)
+             {
+                 ToolTip = descriptor.Tooltip
+@@ -151,6 +180,18 @@ public partial class EditingLayerToolbarViewModel : ObservableRecipient,
+             return;
+         }
+ 
++        if (tool == EditingTool.Undo)
++        {
++            await editHistory.UndoAsync();
++            return;
++        }
++
++        if (tool == EditingTool.Redo)
++        {
++            await editHistory.RedoAsync();
++            return;
++        }
++
+         await ActivateStandardToolAsync(tool);
+     }
+ 
+@@ -217,6 +258,57 @@ public partial class EditingLayerToolbarViewModel : ObservableRecipient,
+         _ = ActivateFromShortcutAsync(message.EditingTool);
+     }
+ 
++    /// <summary>
++    /// Stands the active tool down for an undo or a redo, and hands back the task so the caller can
++    /// wait for it. Both halves are asynchronous, and the caller is about to change the data the tool
++    /// may be holding, so it needs to know when they have finished rather than only that it asked.
++    /// </summary>
++    public void Receive(ResetToolbarState message) => message.Reply(StandDownAsync());
++
++    private async Task<bool> StandDownAsync()
++    {
++        await editingOperationsManager.DeactivateAll(null);
++        await controller.DeactivateExternallyAsync();
++
++        return true;
++    }
++
++    public void Receive(EditHistoryChangedMessage message)
++    {
++        SetEnabled(EditingTool.Undo, message.CanUndo);
++        SetEnabled(EditingTool.Redo, message.CanRedo);
++    }
++
++    /// <summary>
++    /// The one place a button's visibility is decided, so that the two rules cannot overwrite each
++    /// other. Two things have to be true: the layer's geometry allows the tool, and the tool is on
++    /// offer at all.
++    /// </summary>
++    private void ApplyToolVisibility()
++    {
++        foreach (var toolVm in Tools)
++        {
++            toolVm.IsVisible = toolsInScope.Contains(toolVm.Tool) && IsOffered(toolVm.Tool);
++        }
++    }
++
++    /// <summary>
++    /// Undo and redo are offered only while the history is in use, hidden rather than disabled so that a
++    /// deployment or a user who has withdrawn the feature is not left with two dead buttons. Every other
++    /// tool is always on offer, its visibility being a question of the layer's geometry alone.
++    /// </summary>
++    private bool IsOffered(EditingTool tool) =>
++        (tool != EditingTool.Undo && tool != EditingTool.Redo) || historySwitch.IsEnabled;
++
++    private void SetEnabled(EditingTool tool, bool isEnabled)
++    {
++        var button = Tools.FirstOrDefault(t => t.Tool == tool);
++        if (button is not null)
++        {
++            button.IsEnabled = isEnabled;
++        }
++    }
++
+     private async Task StartEditingAsync(SelectedCaseStartEditingMessage message)
+     {
+         layerName = string.IsNullOrWhiteSpace(message.Status)
+@@ -250,14 +342,16 @@ public partial class EditingLayerToolbarViewModel : ObservableRecipient,
+         var geometryType = await editingUtility.GetLayerGeometryTypeAsync(layer);
+         var scope = ToGeometryScope(geometryType);
+ 
+-        var visible = registry.GetTools(ToolbarId.Editing, scope)
++        // Remembered so that a later change to the history setting can be applied without asking the
++        // layer for its geometry again.
++        toolsInScope = registry.GetTools(ToolbarId.Editing, scope)
+             .Select(descriptor => (EditingTool)descriptor.Tool)
+             .ToHashSet();
+ 
++        ApplyToolVisibility();
++
+         foreach (var toolVm in Tools)
+         {
+-            toolVm.IsVisible = visible.Contains(toolVm.Tool);
+-
+             if (toolVm.Tool == EditingTool.AddTechnicalAssessment)
+             {
+                 toolVm.IsEnabled = layer.Equals(applicationSettings.Layers.Permanent_Deduction);
+diff --git a/Src/MiEditor.Shared/Configuration/AppSettings/ApplicationSettings.cs b/Src/MiEditor.Shared/Configuration/AppSettings/ApplicationSettings.cs
+index e3a7b992d5c1587ae01f66d0b21caa7d84857362..3894323f5ea390bf2314af3f0ac78cc3d5d762e4 100644
+--- a/Src/MiEditor.Shared/Configuration/AppSettings/ApplicationSettings.cs
++++ b/Src/MiEditor.Shared/Configuration/AppSettings/ApplicationSettings.cs
+@@ -29,5 +29,8 @@ public record ApplicationSettings
+     public required double CoordinateZoomScale { get; init; }
+     public required BufferSettings BufferSettings { get; init; }
+     public required double LpisPolyIdBufferDistanceMeters { get; init; }
+-    public EditHistoryConfiguration EditHistory { get; init; } = new();
++    // Named like the appsettings key, ApplicationSettings:EditHistoryConfiguration. The binder matches
++    // keys to property names, so a different name leaves this at its defaults (Available = true)
++    // whatever the files say.
++    public EditHistoryConfiguration EditHistoryConfiguration { get; init; } = new();
+ }
+diff --git a/Src/MiEditor.Shared/Models/Toolbar/EditingTool.cs b/Src/MiEditor.Shared/Models/Toolbar/EditingTool.cs
+index ee1982b95b42a9f1d07cdde1fc3bd4750d021c1c..d1a0db5d5d5672d77515c9eabcd00c83ec20275e 100644
+--- a/Src/MiEditor.Shared/Models/Toolbar/EditingTool.cs
++++ b/Src/MiEditor.Shared/Models/Toolbar/EditingTool.cs
+@@ -9,6 +9,9 @@ public readonly struct EditingTool : ITool, IEquatable<EditingTool>
+     public static readonly EditingTool Select = new(nameof(Select));
+     public static readonly EditingTool DeSelect = new(nameof(DeSelect));
+ 
++    public static readonly EditingTool Undo = new(nameof(Undo));
++    public static readonly EditingTool Redo = new(nameof(Redo));
++
+     public static readonly EditingTool AddPoint = new(nameof(AddPoint));
+     public static readonly EditingTool AddLine = new(nameof(AddLine));
+     public static readonly EditingTool AddPolygon = new(nameof(AddPolygon));
+@@ -39,6 +42,8 @@ public readonly struct EditingTool : ITool, IEquatable<EditingTool>
+     [
+         Select,
+         DeSelect,
++        Undo,
++        Redo,
+         AddPoint,
+         AddLine,
+         AddPolygon,
+diff --git a/Tests/MiEditor.MainApp.Tests/ViewModels/Editing/UndoRedoToolDescriptorTests.cs b/Tests/MiEditor.MainApp.Tests/ViewModels/Editing/UndoRedoToolDescriptorTests.cs
+new file mode 100644
+index 0000000000000000000000000000000000000000..14748c8723a2022666dde5fa6d415a58c1ca08fe
+--- /dev/null
++++ b/Tests/MiEditor.MainApp.Tests/ViewModels/Editing/UndoRedoToolDescriptorTests.cs
+@@ -0,0 +1,87 @@
++﻿using WG.MiEditor.MainApp.ViewModels.Toolbar.Descriptors.EditingTools;
++using WG.MiEditor.Shared.AutoScanning;
++using WG.MiEditor.Shared.Models.Toolbar;
++using Xunit;
++
++namespace WG.MiEditor.MainApp.Tests.ViewModels.Editing;
++
++public class UndoRedoToolDescriptorTests
++{
++    private readonly UndoToolDescriptor undo = new();
++    private readonly RedoToolDescriptor redo = new();
++
++    [Fact]
++    public void Both_Sit_On_The_Editing_Toolbar()
++    {
++        Assert.Equal(ToolbarId.Editing, undo.ToolbarId);
++        Assert.Equal(ToolbarId.Editing, redo.ToolbarId);
++    }
++
++    [Fact]
++    public void Both_Are_One_Shot_Actions_Rather_Than_Sticky_Modes()
++    {
++        // A mode would stay highlighted and would take part in the single active tool rule,
++        // which is wrong for a button that performs something and finishes.
++        Assert.Equal(ToolActivation.Action, undo.Activation);
++        Assert.Equal(ToolActivation.Action, redo.Activation);
++    }
++
++    [Fact]
++    public void They_Follow_The_Selection_Buttons_In_Order()
++    {
++        // Select and Clear Selection are 0 and 1; every later editing tool starts at 4.
++        Assert.Equal(2, undo.Order);
++        Assert.Equal(3, redo.Order);
++    }
++
++    [Fact]
++    public void Both_Show_On_Every_Geometry_Type()
++    {
++        Assert.Equal(GeometryScopes.All, undo.Geometries);
++        Assert.Equal(GeometryScopes.All, redo.Geometries);
++    }
++
++    [Fact]
++    public void Neither_Belongs_To_A_Flyout_Group()
++    {
++        Assert.Null(undo.Group);
++        Assert.Null(redo.Group);
++    }
++
++    [Fact]
++    public void Each_Carries_Its_Own_Tool()
++    {
++        Assert.Equal(EditingTool.Undo, undo.Tool);
++        Assert.Equal(EditingTool.Redo, redo.Tool);
++    }
++
++    [Fact]
++    public void Tooltips_Name_The_Action()
++    {
++        Assert.Equal("Undo", undo.Tooltip);
++        Assert.Equal("Redo", redo.Tooltip);
++    }
++
++    [Fact]
++    public void Each_Names_An_Icon()
++    {
++        Assert.False(string.IsNullOrWhiteSpace(undo.Icon));
++        Assert.False(string.IsNullOrWhiteSpace(redo.Icon));
++    }
++
++    [Theory]
++    [InlineData(typeof(UndoToolDescriptor))]
++    [InlineData(typeof(RedoToolDescriptor))]
++    public void Both_Register_Themselves_For_Discovery(Type descriptor)
++    {
++        // The registry is built from every IToolDescriptor the scanner finds, so a missing
++        // attribute means the button simply never appears.
++        var attribute = descriptor.GetCustomAttributes(typeof(RegisterServiceAttribute), false)
++            .Cast<RegisterServiceAttribute>()
++            .SingleOrDefault();
++
++        Assert.NotNull(attribute);
++        Assert.Equal(ServiceLifetime.Singleton, attribute!.Lifetime);
++        Assert.Contains(typeof(IToolDescriptor), attribute.As!);
++    }
++}
+diff --git a/Tests/MiEditor.MainApp.Tests/ViewModels/Settings/SettingsSidebarControlViewModelTests.cs b/Tests/MiEditor.MainApp.Tests/ViewModels/Settings/SettingsSidebarControlViewModelTests.cs
+index 02717473e6b7bca255acf42fbd8986b6e11128db..7b87ce22733c8fe523560c3b751ab5c9aa634309 100644
+--- a/Tests/MiEditor.MainApp.Tests/ViewModels/Settings/SettingsSidebarControlViewModelTests.cs
++++ b/Tests/MiEditor.MainApp.Tests/ViewModels/Settings/SettingsSidebarControlViewModelTests.cs
+@@ -2,6 +2,7 @@
+ using Moq;
+ using WG.MiEditor.Core.Services;
+ using WG.MiEditor.Core.Services.Drawing.Editing;
++using WG.MiEditor.Core.Services.Drawing.Editing.History;
+ using WG.MiEditor.Core.Services.Drawing.Editing.SplitFeature;
+ using WG.MiEditor.Core.Services.MapData;
+ using WG.MiEditor.Core.Services.Themes;
+@@ -19,18 +20,32 @@ public class SettingsSidebarControlViewModelTests
+ 
+     public SettingsSidebarControlViewModelTests()
+     {
+-        sut = new SettingsSidebarControlViewModel(
++        sut = Create(Mock.Of<IUserPreferenceService>(), Mock.Of<IEditHistorySwitch>());
++    }
++
++    private SettingsSidebarControlViewModel Create(IUserPreferenceService preferences, IEditHistorySwitch historySwitch) =>
++        new(
+             new StrongReferenceMessenger(),
+-            Mock.Of<IUserPreferenceService>(),
++            preferences,
+             Mock.Of<IEditingUtility>(),
+             Mock.Of<IMapDataService>(),
+             Mock.Of<IBufferSettingsService>(),
+             Mock.Of<ISplitOverlapSettingsService>(),
+             Mock.Of<ILpisSettingsService>(),
+             themeService.Object,
++            historySwitch,
+             LpisLayerData.CreateLayers());
++
++    private static Mock<IUserPreferenceService> PreferencesWithHistory(bool enabled)
++    {
++        var preferences = new Mock<IUserPreferenceService>();
++        preferences.SetupProperty(p => p.HistoryEnabled, enabled);
++        return preferences;
+     }
+ 
++    private static IEditHistorySwitch Switch(bool available) =>
++        Mock.Of<IEditHistorySwitch>(s => s.IsAvailable == available);
++
+     [Theory]
+     [InlineData(AppThemeChoice.Light)]
+     [InlineData(AppThemeChoice.Dark)]
+@@ -99,4 +114,51 @@ public class SettingsSidebarControlViewModelTests
+ 
+         Assert.NotEqual(initial, sut.IsThemeExpanded);
+     }
++
++    // ---------------------------------------------------------------- history
++
++    [Theory]
++    [InlineData(true)]
++    [InlineData(false)]
++    public void IsHistoryAvailable_FollowsTheDeployment(bool available)
++    {
++        var settings = Create(PreferencesWithHistory(false).Object, Switch(available));
++
++        Assert.Equal(available, settings.IsHistoryAvailable);
++    }
++
++    [Theory]
++    [InlineData(true)]
++    [InlineData(false)]
++    public void IsHistoryEnabled_StartsFromTheStoredPreference(bool stored)
++    {
++        // Stored true is the case that once threw: setting IsHistoryEnabled writes through
++        // Preferences, which must already be assigned when the constructor sets it.
++        var settings = Create(PreferencesWithHistory(stored).Object, Switch(available: true));
++
++        Assert.Equal(stored, settings.IsHistoryEnabled);
++    }
++
++    [Fact]
++    public void ChangingIsHistoryEnabled_WritesThePreference()
++    {
++        var preferences = PreferencesWithHistory(false);
++        var settings = Create(preferences.Object, Switch(available: true));
++
++        settings.IsHistoryEnabled = true;
++        Assert.True(preferences.Object.HistoryEnabled);
++
++        settings.IsHistoryEnabled = false;
++        Assert.False(preferences.Object.HistoryEnabled);
++    }
++
++    [Fact]
++    public void ToggleHistory_TogglesExpandedState()
++    {
++        var initial = sut.IsHistoryExpanded;
++
++        sut.ToggleHistoryCommand.Execute(null);
++
++        Assert.NotEqual(initial, sut.IsHistoryExpanded);
++    }
+ }
+diff --git a/Tests/MiEditor.MainApp.Tests/ViewModels/Toolbar/EditingLayerToolbarViewModelTests.cs b/Tests/MiEditor.MainApp.Tests/ViewModels/Toolbar/EditingLayerToolbarViewModelTests.cs
+index f478f3a67f91f11386d17de101cdc7c22f5fa992..5dd77fffb91b37c90ff670b3ede6589a9748bda4 100644
+--- a/Tests/MiEditor.MainApp.Tests/ViewModels/Toolbar/EditingLayerToolbarViewModelTests.cs
++++ b/Tests/MiEditor.MainApp.Tests/ViewModels/Toolbar/EditingLayerToolbarViewModelTests.cs
+@@ -3,6 +3,8 @@ using Esri.ArcGISRuntime.Geometry;
+ using Moq;
+ using WG.MiEditor.Core.Services;
+ using WG.MiEditor.Core.Services.Drawing.Editing;
++using WG.MiEditor.Core.Services.Drawing.Editing.History;
++using WG.MiEditor.Core.Services.Drawing.Editing.History.Applying;
+ using WG.MiEditor.Core.Services.Drawing.Editing.Managers;
+ using WG.MiEditor.Core.Services.Drawing.Editing.MergeFeature.Operation;
+ using WG.MiEditor.Core.Services.FeatureGuide;
+@@ -14,6 +16,7 @@ using WG.MiEditor.MainApp.ViewModels.Toolbar.Descriptors.EditingTools;
+ using WG.MiEditor.Messages.Toolbar;
+ using WG.MiEditor.Shared.Messages.Editing;
+ using WG.MiEditor.Shared.Messages.Settings;
++using WG.MiEditor.Shared.Messages.Toolbar;
+ using WG.MiEditor.Shared.Models.Toolbar;
+ using WG.MiEditor.Tests.Common.MockData;
+ using Xunit;
+@@ -36,6 +39,11 @@ public class EditingLayerToolbarViewModelTests
+     private readonly Mock<IEditingUtility> editingUtility = new();
+     private readonly Mock<IFeatureGuideService> guide = new();
+     private readonly Mock<IMapDataService> mapData = new();
++    private readonly Mock<IEditHistoryService> editHistory = new();
++    private readonly Mock<IEditHistorySwitch> historySwitch = new();
++
++    /// <summary>The history is on unless a test says otherwise.</summary>
++    private bool historyEnabled = true;
+ 
+     private readonly EditingLayerToolbarViewModel sut;
+ 
+@@ -53,18 +61,32 @@ public class EditingLayerToolbarViewModelTests
+         settings.Layers.Canopy_Point = CanopyLayer;
+         settings.Layers.Permanent_Deduction = TechnicalAssessmentLayer;
+ 
++        editHistory.Setup(h => h.UndoAsync()).Returns(Task.CompletedTask);
++        editHistory.Setup(h => h.RedoAsync()).Returns(Task.CompletedTask);
++        historySwitch.Setup(h => h.IsEnabled).Returns(() => historyEnabled);
++
+         var registry = new ToolDescriptorRegistry(AllEditingDescriptors());
+ 
+         sut = new EditingLayerToolbarViewModel(
+             messenger, merge.Object, editingOps.Object, featureLayer.Object, editingUtility.Object,
+-            guide.Object, mapData.Object, coordinator, registry, settings);
++            guide.Object, mapData.Object, coordinator, registry, editHistory.Object, historySwitch.Object,
++            settings);
++    }
++
++    /// <summary>Turns the history on or off mid session, as the settings switch does.</summary>
++    private void SwitchHistory(bool enabled)
++    {
++        historyEnabled = enabled;
++        historySwitch.Raise(h => h.Changed += null, EventArgs.Empty);
+     }
+ 
+     private static IToolDescriptor[] AllEditingDescriptors() =>
+     [
+-        new SelectToolDescriptor(), 
++        new SelectToolDescriptor(),
+         new DeSelectToolDescriptor(),
+-        new AddSketchPointToolDescriptor(), 
++        new UndoToolDescriptor(),
++        new RedoToolDescriptor(),
++        new AddSketchPointToolDescriptor(),
+         new AddSketchLineToolDescriptor(), 
+         new AddSketchPolygonToolDescriptor(),
+         new ModifySketchAttributeToolDescriptor(), 
+@@ -98,10 +120,12 @@ public class EditingLayerToolbarViewModelTests
+     [Fact]
+     public void BuildsAllEditingToolsInDescriptorOrder()
+     {
+-        Assert.Equal(25, sut.Tools.Count);
++        Assert.Equal(27, sut.Tools.Count);
+         Assert.Equal(EditingTool.Select, sut.Tools[0].Tool);
+         Assert.Equal(EditingTool.DeSelect, sut.Tools[1].Tool);
+-        Assert.Equal(EditingTool.Buffer, sut.Tools[24].Tool);
++        Assert.Equal(EditingTool.Undo, sut.Tools[2].Tool);
++        Assert.Equal(EditingTool.Redo, sut.Tools[3].Tool);
++        Assert.Equal(EditingTool.Buffer, sut.Tools[26].Tool);
+     }
+ 
+     [Fact]
+@@ -241,4 +265,116 @@ public class EditingLayerToolbarViewModelTests
+ 
+         Assert.False(Button(EditingTool.Select).IsActive);
+     }
++
++    // ---------------------------------------------------------------- undo and redo
++
++    [Fact]
++    public void UndoAndRedoStartDisabled()
++    {
++        // Nothing has been recorded yet; EditHistoryChangedMessage enables them.
++        Assert.False(Button(EditingTool.Undo).IsEnabled);
++        Assert.False(Button(EditingTool.Redo).IsEnabled);
++    }
++
++    [Fact]
++    public void Undo_AsksTheEditHistoryToUndo()
++    {
++        Click(EditingTool.Undo);
++
++        editHistory.Verify(h => h.UndoAsync(), Times.Once);
++        editHistory.Verify(h => h.RedoAsync(), Times.Never);
++    }
++
++    [Fact]
++    public void Redo_AsksTheEditHistoryToRedo()
++    {
++        Click(EditingTool.Redo);
++
++        editHistory.Verify(h => h.RedoAsync(), Times.Once);
++        editHistory.Verify(h => h.UndoAsync(), Times.Never);
++    }
++
++    [Fact]
++    public void EditHistoryChangedMessage_DrivesTheUndoAndRedoButtons()
++    {
++        sut.Receive(new EditHistoryChangedMessage(CanUndo: true, CanRedo: false));
++
++        Assert.True(Button(EditingTool.Undo).IsEnabled);
++        Assert.False(Button(EditingTool.Redo).IsEnabled);
++
++        sut.Receive(new EditHistoryChangedMessage(CanUndo: false, CanRedo: true));
++
++        Assert.False(Button(EditingTool.Undo).IsEnabled);
++        Assert.True(Button(EditingTool.Redo).IsEnabled);
++    }
++
++    [Fact]
++    public void UndoAndRedo_ShowOnTheLayer_WhileTheHistoryIsOn()
++    {
++        SelectPolygonLayer();
++
++        Assert.True(Button(EditingTool.Undo).IsVisible);
++        Assert.True(Button(EditingTool.Redo).IsVisible);
++    }
++
++    [Fact]
++    public void UndoAndRedo_AreHidden_WhileTheHistoryIsOff()
++    {
++        SwitchHistory(false);
++        SelectPolygonLayer();
++
++        Assert.False(Button(EditingTool.Undo).IsVisible);
++        Assert.False(Button(EditingTool.Redo).IsVisible);
++        Assert.True(Button(EditingTool.Select).IsVisible);
++    }
++
++    [Fact]
++    public void UndoAndRedo_AreHiddenAtConstruction_WhenTheHistoryIsOff()
++    {
++        // RenderToolbar shows the toolbar before it awaits the layer's geometry, so a withdrawn
++        // button must already be hidden before any layer is rendered.
++        historyEnabled = false;
++        var toolbar = new EditingLayerToolbarViewModel(
++            messenger, merge.Object, editingOps.Object, featureLayer.Object, editingUtility.Object,
++            guide.Object, mapData.Object, coordinator, new ToolDescriptorRegistry(AllEditingDescriptors()),
++            editHistory.Object, historySwitch.Object, AppSettingsMockData.CreateAppSettings());
++
++        Assert.False(toolbar.Tools.First(t => t.Tool == EditingTool.Undo).IsVisible);
++        Assert.False(toolbar.Tools.First(t => t.Tool == EditingTool.Redo).IsVisible);
++    }
++
++    [Fact]
++    public void TurningTheHistoryOffAndOnMidSession_HidesAndShowsOnlyUndoAndRedo()
++    {
++        SelectPolygonLayer();
++
++        SwitchHistory(false);
++
++        Assert.False(Button(EditingTool.Undo).IsVisible);
++        Assert.False(Button(EditingTool.Redo).IsVisible);
++        Assert.True(Button(EditingTool.MergePolygon).IsVisible);   // Polygon: still in scope
++        Assert.False(Button(EditingTool.AddPoint).IsVisible);      // Point only: still out of scope
++
++        SwitchHistory(true);
++
++        Assert.True(Button(EditingTool.Undo).IsVisible);
++        Assert.True(Button(EditingTool.Redo).IsVisible);
++        Assert.False(Button(EditingTool.AddPoint).IsVisible);
++    }
++
++    [Fact]
++    public async Task ResetToolbarState_IsAnswered_AndStandsTheActiveToolDown()
++    {
++        // EditHistoryService awaits this reply before every undo or redo; with no reply the await
++        // throws "No response was received for the given request message".
++        SelectPolygonLayer();
++        Click(EditingTool.Select);
++        Assert.True(Button(EditingTool.Select).IsActive);
++
++        var answered = await messenger.Send<ResetToolbarState>();
++
++        Assert.True(answered);
++        Assert.False(Button(EditingTool.Select).IsActive);
++        editingOps.Verify(x => x.DeactivateAll(null), Times.Once);
++    }
+ }
+diff --git a/Tests/MiEditor.MainApp.Tests/ViewModels/Toolbar/EditingToolDescriptorTests.cs b/Tests/MiEditor.MainApp.Tests/ViewModels/Toolbar/EditingToolDescriptorTests.cs
+index 1e615fad2e75178d8524e8496e4294dddd999a02..fe012ca47e7a58f09640b29a6c2b4a6298474ba1 100644
+--- a/Tests/MiEditor.MainApp.Tests/ViewModels/Toolbar/EditingToolDescriptorTests.cs
++++ b/Tests/MiEditor.MainApp.Tests/ViewModels/Toolbar/EditingToolDescriptorTests.cs
+@@ -8,9 +8,11 @@ public class EditingToolDescriptorTests
+ {
+     private static readonly IToolDescriptor[] All =
+     [
+-        new SelectToolDescriptor(), 
++        new SelectToolDescriptor(),
+         new DeSelectToolDescriptor(),
+-        new AddSketchPointToolDescriptor(), 
++        new UndoToolDescriptor(),
++        new RedoToolDescriptor(),
++        new AddSketchPointToolDescriptor(),
+         new AddSketchLineToolDescriptor(), 
+         new AddSketchPolygonToolDescriptor(),
+         new ModifySketchAttributeToolDescriptor(), 
+@@ -37,18 +39,29 @@ public class EditingToolDescriptorTests
+ 
+     private static readonly string[] collection = ["Selection", "Sketch", "Feature"];
+ 
++    // Undo and redo are standalone buttons, not part of any flyout group.
++    private static readonly EditingTool[] history = [EditingTool.Undo, EditingTool.Redo];
++
+     [Fact]
+     public void AllEditingTools_HaveTheExpectedActivation_WithAnEditingTokenAndAGroup()
+     {
+-        // Clear Selection and Delete Feature are momentary actions; every other editing tool
+-        // is a sticky mode.
+-        EditingTool[] actions = [EditingTool.DeSelect, EditingTool.DeleteFeature];
++        // Clear Selection, Delete Feature, Undo and Redo are momentary actions; every other
++        // editing tool is a sticky mode.
++        EditingTool[] actions = [EditingTool.DeSelect, EditingTool.DeleteFeature, EditingTool.Undo, EditingTool.Redo];
+ 
+         foreach (var descriptor in All)
+         {
+             Assert.Equal(ToolbarId.Editing, descriptor.ToolbarId);
+             Assert.IsType<EditingTool>(descriptor.Tool);
+-            Assert.Contains(descriptor.Group, collection);
++
++            if (history.Contains((EditingTool)descriptor.Tool))
++            {
++                Assert.Null(descriptor.Group);
++            }
++            else
++            {
++                Assert.Contains(descriptor.Group, collection);
++            }
+ 
+             var expected = actions.Contains((EditingTool)descriptor.Tool)
+                 ? ToolActivation.Action
+@@ -58,9 +71,9 @@ public class EditingToolDescriptorTests
+     }
+ 
+     [Fact]
+-    public void Orders_AreUnique_AndCoverZeroToTwentyFour()
++    public void Orders_AreUnique_AndCoverZeroToTwentySix()
+     {
+-        Assert.Equal(Enumerable.Range(0, 25), All.Select(d => d.Order).OrderBy(o => o));
++        Assert.Equal(Enumerable.Range(0, 27), All.Select(d => d.Order).OrderBy(o => o));
+     }
+ 
+     [Fact]
+@@ -76,7 +89,10 @@ public class EditingToolDescriptorTests
+         foreach (var descriptor in All)
+         {
+             var tool = (EditingTool)descriptor.Tool;
+-            var expected = selection.Contains(tool) ? "Selection" : sketch.Contains(tool) ? "Sketch" : "Feature";
++            var expected = history.Contains(tool) ? null
++                : selection.Contains(tool) ? "Selection"
++                : sketch.Contains(tool) ? "Sketch"
++                : "Feature";
+             Assert.Equal(expected, descriptor.Group);
+         }
+     }
